@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Naruto Effects</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+
+  <style>
+    body { margin: 0; overflow: hidden; background: black; }
+
+    #v_src, #out {
+      position: absolute;
+      width: 100vw;
+      height: 100vh;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+
+    #out { z-index: 2; pointer-events: none; }
+
+    .fx {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      display: none;
+      mix-blend-mode: screen;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    #n { width: 1600px; }
+    #s { width: 2400px; }
+  </style>
+
+</head>
+
+<body>
+
+<video id="v_src" autoplay playsinline></video> <canvas id="out"></canvas>
+
+<!-- Effects -->
+
+<video id="n" class="fx" src="assets/naruto.mp4" muted loop autoplay playsinline></video> <video id="s" class="fx" src="assets/sasuke.mp4" muted loop autoplay playsinline></video>
+
+<!-- Sounds -->
+
+<audio id="rasenganSound" src="assets/rasengan.mp3" preload="auto"></audio> <audio id="chidoriSound" src="assets/chidori.mp3" preload="auto"></audio>
+
+<script>
+const v = document.getElementById('v_src');
+const c = document.getElementById('out');
+const ctx = c.getContext('2d');
+
+const narutoFx = document.getElementById('n');
+const sasukeFx = document.getElementById('s');
+
+const rasenganSound = document.getElementById('rasenganSound');
+const chidoriSound = document.getElementById('chidoriSound');
+
+let wasOpen = [false, false];
+
+// Detect open hand
+function isHandOpen(pts) {
+  let count = 0;
+  const wrist = pts[0];
+  const tips = [8, 12, 16, 20];
+  const pips = [6, 10, 14, 18];
+
+  for (let i = 0; i < tips.length; i++) {
+    const tip = pts[tips[i]];
+    const pip = pts[pips[i]];
+    if (Math.hypot(tip.x - wrist.x, tip.y - wrist.y) >
+        Math.hypot(pip.x - wrist.x, pip.y - wrist.y)) {
+      count++;
+    }
+  }
+  return count >= 3;
+}
+
+function onResults(res) {
+  c.width = v.videoWidth;
+  c.height = v.videoHeight;
+  ctx.clearRect(0, 0, c.width, c.height);
+
+  let leftDetected = false;
+  let rightDetected = false;
+
+  narutoFx.style.display = 'none';
+  sasukeFx.style.display = 'none';
+
+  if (res.multiHandLandmarks && res.multiHandedness) {
+    res.multiHandLandmarks.forEach((pts, i) => {
+
+      const isRight = res.multiHandedness[i].label === 'Right';
+      const idx = isRight ? 1 : 0;
+
+      drawConnectors(ctx, pts, HAND_CONNECTIONS, {color:'#00d4ff', lineWidth:3});
+      drawLandmarks(ctx, pts, {color:'#fff', lineWidth:1});
+
+      const open = isHandOpen(pts);
+
+      //  SOUND CONTROL
+      if (open) {
+        if (isRight) {
+          if (chidoriSound.paused) {
+            chidoriSound.currentTime = 0;
+            chidoriSound.play();
+          }
+        } else {
+          if (rasenganSound.paused) {
+            rasenganSound.currentTime = 0;
+            rasenganSound.play();
+          }
+        }
+      } else {
+        if (isRight) {
+          chidoriSound.pause();
+          chidoriSound.currentTime = 0;
+        } else {
+          rasenganSound.pause();
+          rasenganSound.currentTime = 0;
+        }
+      }
+
+      //  EFFECT TRIGGER
+      if (open && !wasOpen[idx]) {
+        const fx = isRight ? sasukeFx : narutoFx;
+        fx.currentTime = 0;
+        fx.play();
+      }
+
+      wasOpen[idx] = open;
+
+      const wrist = pts[0];
+      const mid = pts[9];
+
+      if (open) {
+        if (isRight) {
+          rightDetected = true;
+          const x = (wrist.x + mid.x)/2;
+          const y = (wrist.y + mid.y)/2;
+
+          sasukeFx.style.left = `${(1-x)*window.innerWidth}px`;
+          sasukeFx.style.top = `${y*window.innerHeight}px`;
+          sasukeFx.style.display = 'block';
+        } else {
+          leftDetected = true;
+          const x = mid.x;
+          const y = mid.y;
+
+          narutoFx.style.left = `${(1-x)*window.innerWidth}px`;
+          narutoFx.style.top = `${y*window.innerHeight}px`;
+          narutoFx.style.display = 'block';
+        }
+      }
+    });
+  }
+
+  // stop if hand disappears
+  if (!leftDetected) {
+    rasenganSound.pause();
+    rasenganSound.currentTime = 0;
+    wasOpen[0] = false;
+  }
+
+  if (!rightDetected) {
+    chidoriSound.pause();
+    chidoriSound.currentTime = 0;
+    wasOpen[1] = false;
+  }
+}
+
+// Mediapipe setup
+const hands = new Hands({
+  locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+});
+
+hands.setOptions({
+  maxNumHands: 2,
+  modelComplexity: 1,
+  minDetectionConfidence: 0.7,
+  minTrackingConfidence: 0.7
+});
+
+hands.onResults(onResults);
+
+const camera = new Camera(v, {
+  onFrame: async () => await hands.send({image: v}),
+  width: 1280,
+  height: 720
+});
+
+camera.start();
+
+//  Autoplay fix
+document.body.addEventListener('click', () => {
+  rasenganSound.play().then(()=>rasenganSound.pause());
+  chidoriSound.play().then(()=>chidoriSound.pause());
+}, {once:true});
+</script>
+
+</body>
+</html>
